@@ -1,0 +1,221 @@
+--- 联合分析代码Gemini优化版/joint_snp.sh
++++ 联合分析代码6样本分批版/joint_snp.sh
+@@ -13,6 +13,9 @@
+ # 留空=自动选择 tar 中唯一的 .fna 普通文件；有多个时填写 tar 内实际路径。
+ SYMB_MEMBER="${SYMB_MEMBER:-}"
+ GROUPS_CONFIRMED="${GROUPS_CONFIRMED:-NO}"
++# 分批上传开关（默认 NO=要求全部 24 个 FASTQ 在场；设为 YES 允许已完成样本删 raw 且 pilot 仅上传本批样本）
++# 注意：同一 OUT 目录从第一次运行起，到最终 call/filter 必须保持该开关一致。
++export BATCH_ALLOW_MISSING_RAW="${BATCH_ALLOW_MISSING_RAW:-NO}"
+ 
+ # 资源配置（针对 Oracle Cloud Always Free A1: ARM64, 4 OCPU / 24 GiB RAM 调整；未改任何科学参数）
+ THREADS="${THREADS:-4}"                # A1 为 4 OCPU，范围 1..4
+@@ -62,6 +65,7 @@
+ printf '2\t1\n1\t2\n' | LC_ALL=C sort -t "$(printf '\t')" -k1,1n -k2,2n -s -S 64M --parallel=1 >/dev/null \
+   || die '需要支持 -S 与 --parallel 的 GNU sort。'
+ [[ "$GROUPS_CONFIRMED" == YES ]] || die '核对样本表后设置 GROUPS_CONFIRMED=YES。'
++[[ "$BATCH_ALLOW_MISSING_RAW" == YES || "$BATCH_ALLOW_MISSING_RAW" == NO ]] || die "BATCH_ALLOW_MISSING_RAW 只能为 YES 或 NO，当前值: $BATCH_ALLOW_MISSING_RAW"
+ [[ -s "$SAMPLE_TABLE" && -s "$HOST_FASTA" && -s "$SYMB_ARCHIVE" ]] || die '样本表或参考文件不存在/为空。'
+ [[ "$THREADS" =~ ^[1-4]$ ]] || die '本资源配置（Oracle A1 4 OCPU）要求 THREADS 为 1..4。'
+ [[ "$BWA_K" =~ ^[1-9][0-9]*$ ]] || die 'BWA_K 必须是正整数。'
+@@ -552,6 +556,27 @@
+     return 'snp', [ru] + [al.upper() for al in alts]
+ 
+ 
++def _nonempty_file(p):
++    return p.is_file() and p.stat().st_size > 0
++
++
++def _batch_raw_absent_ok(sample):
++    """分批上传模式（BATCH_ALLOW_MISSING_RAW=YES）：
++    - 该样本已完成（非空 OUT/checkpoints/<sample>.complete）或已通过产物校验待清理
++      （非空 OUT/checkpoints/<sample>.ready_to_delete）→ 允许缺少原始 FASTQ；
++    - pilot 模式下，该样本不在本次 pilot 列表（BATCH_PILOT_LIST，逗号分隔）→ 允许缺少；
++    - 其余情况（含 call 模式中尚未完成的样本）→ 不允许。"""
++    if os.environ.get('BATCH_ALLOW_MISSING_RAW', 'NO') != 'YES':
++        return False
++    cp = os.environ.get('BATCH_CHECKPOINT_DIR', '')
++    if cp and (_nonempty_file(Path(cp) / f'{sample}.complete') or _nonempty_file(Path(cp) / f'{sample}.ready_to_delete')):
++        return True
++    if os.environ.get('BATCH_MODE', '') == 'pilot':
++        pilot = [x for x in os.environ.get('BATCH_PILOT_LIST', '').split(',') if x]
++        return sample not in pilot
++    return False
++
++
+ if mode == 'preflight':
+     table, raw, host, archive, member, sortmem, threads, mindp, maxdp, qual, missing, *extra = a
+     vcf_sort_mem = extra[0] if extra else '4G'
+@@ -563,11 +588,23 @@
+         rows = list(reader)
+     ids = [r['sample'] for r in rows]
+     assert len(ids) == 12 and set(ids) == expected, '必须正好是指定的12个样本，不能重复、改名或增删'
++    batch_flag = os.environ.get('BATCH_ALLOW_MISSING_RAW', 'NO')
++    assert batch_flag in ('YES', 'NO'), f'BATCH_ALLOW_MISSING_RAW 只能为 YES 或 NO，当前值: {batch_flag!r}'
++    if os.environ.get('BATCH_MODE', '') == 'pilot':
++        raw_pilot = os.environ.get('BATCH_PILOT_LIST', '')
++        assert raw_pilot and not any(c.isspace() for c in raw_pilot), f'试点样本列表无效（不得为空或含空白字符）: {raw_pilot!r}'
++        pilot_parts = raw_pilot.split(',')
++        assert all(p for p in pilot_parts), f'试点样本列表含空项或多余逗号: {raw_pilot!r}'
++        assert len(pilot_parts) == len(set(pilot_parts)), f'试点样本列表含重复样本: {raw_pilot!r}'
++        unknown_p = [p for p in pilot_parts if p not in expected]
++        assert not unknown_p, f'试点样本不在样本表中: {unknown_p}'
+     for r in rows:
+         assert None not in r, '样本表存在多余列'
+         assert r['group'] and not any(c in r['group'] for c in '\t\r\n'), '分组为空或含控制字符'
+         for end in (1, 2):
+             p = Path(raw) / f"{r['sample']}_R{end}.fq.gz"
++            if not p.is_file() and _batch_raw_absent_ok(r['sample']):
++                continue  # 分批模式：已完成/待清理样本或本次不处理的 pilot 样本，允许缺少原始 FASTQ
+             assert p.is_file() and p.stat().st_size > 0, f'缺少输入: {p}'
+             with gzip.open(p, 'rt') as f:
+                 x = [f.readline().rstrip('\n\r') for _ in range(4)]
+@@ -1572,6 +1609,32 @@
+ py() { python3 "$HELPER" "$@"; }
+ 
+ log '检查全部12个样本、参考归档、参数和工具。'
++validate_pilot_syntax() {
++  local raw="$1"
++  [[ -n "$raw" ]] || die '试点样本列表为空。'
++  [[ "$raw" != *[[:space:]]* ]] || die "试点样本列表不得包含空格或空白字符（请仅用英文逗号分隔）: $raw"
++  [[ "$raw" != ,* && "$raw" != *, && "$raw" != *,,* ]] || die "试点样本列表存在空项或多余逗号: $raw"
++}
++validate_pilot_list() {
++  local raw="$1" ps s found seen=" "
++  validate_pilot_syntax "$raw"
++  IFS=',' read -r -a PILOT_LIST <<< "$raw"
++  (( ${#PILOT_LIST[@]} > 0 )) || die '试点样本列表为空。'
++  for ps in "${PILOT_LIST[@]}"; do
++    found=0
++    for s in "${SAMPLES[@]}"; do
++      if [[ "$s" == "$ps" ]]; then found=1; break; fi
++    done
++    (( found == 1 )) || die "试点样本不在样本表中: $ps"
++    [[ "$seen" != *" $ps "* ]] || die "试点样本列表存在重复样本: $ps"
++    seen+="$ps "
++  done
++}
++if [[ "$MODE" == pilot ]]; then
++  validate_pilot_syntax "$PILOT_SAMPLE"
++fi
++# 分批上传模式：把模式、checkpoint 路径、本次 pilot 列表和开关显式 export 给 preflight（默认关闭，行为与原版一致）
++export BATCH_CHECKPOINT_DIR="$CP" BATCH_MODE="$MODE" BATCH_PILOT_LIST="$PILOT_SAMPLE" BATCH_ALLOW_MISSING_RAW
+ SYMB_ACTUAL=$(py preflight "$SAMPLE_TABLE" "$RAW_DIR" "$HOST_FASTA" "$SYMB_ARCHIVE" "$SYMB_MEMBER" "$SORT_MEM" "$THREADS" "$MIN_DP" "$MAX_DP" "$MIN_QUAL" "$MAX_MISSING" "$VCF_SORT_MEM" "$RAM_BUDGET_GIB")
+ python3 - <<'PY'
+ import re,subprocess,sys
+@@ -1585,7 +1648,7 @@
+ PY
+ { uname -a; fastp --version 2>&1; bwa 2>&1 || true; samtools --version; bcftools --version; python3 --version; } > "$OUT/meta/tool_versions.current.txt"
+ mapfile -t SAMPLES < <(python3 -c 'import csv,sys; print("\n".join(r["sample"] for r in csv.DictReader(open(sys.argv[1],encoding="utf-8-sig"),delimiter="\t")))' "$SAMPLE_TABLE")
+-[[ " ${SAMPLES[*]} " == *" $PILOT_SAMPLE "* ]] || die '试点样本不在样本表中。'
++validate_pilot_list "$PILOT_SAMPLE"
+ printf '%s\n' "${SAMPLES[@]}" > "$OUT/meta/samples.order.txt"
+ # 固定计算参数与输入身份；过滤阈值/分组更改不强迫重新比对。
+ # PIPELINE_SCHEMA=2：合并后 FAI 外部排序 + 顺序门禁 + Stage A 保守重建 + Stage B 独立 REF 检查/norm -N + Stage C 重算。
+@@ -1593,7 +1656,31 @@
+   printf '%s\n' "PIPELINE_SCHEMA=2" "RAW=$RAW_DIR" "MEMBER=$SYMB_ACTUAL" "MAPQ=$MAPQ BASEQ=$BASEQ CAP=$PILEUP_MAX_DEPTH" "FASTP=$FASTP_Q,$FASTP_UNQUALIFIED_PERCENT,$FASTP_MIN_LENGTH,$FASTP_WINDOW,$FASTP_WINDOW_Q" "MIX=$MIX_MIN_DP,$MIX_MIN_MINOR_READS,$MIX_MINOR_FRACTION"
+   sha256sum "$HELPER" "$HOST_FASTA" "$SYMB_ARCHIVE"
+   cat "$OUT/meta/tool_versions.current.txt"
+-  for s in "${SAMPLES[@]}"; do stat -Lc '%n %s %Y' "$RAW_DIR/${s}_R1.fq.gz" "$RAW_DIR/${s}_R2.fq.gz"; done
++  if [[ "$BATCH_ALLOW_MISSING_RAW" == YES ]]; then
++    # 分批模式：原始 FASTQ 分批上传/删除，全局 manifest 不再记录 raw 的 stat；
++    # 改为每个样本首次处理时记录 meta/raw_stat/<样本>.txt，之后若 raw 仍在则必须一致。
++    mkdir -p "$OUT/meta/raw_stat"
++    for s in "${SAMPLES[@]}"; do
++      rs="$OUT/meta/raw_stat/$s.txt"
++      if [[ -f "$RAW_DIR/${s}_R1.fq.gz" && -f "$RAW_DIR/${s}_R2.fq.gz" ]]; then
++        stat -Lc '%n %s %Y' "$RAW_DIR/${s}_R1.fq.gz" "$RAW_DIR/${s}_R2.fq.gz" > "$rs.current"
++        if [[ -s "$rs" ]]; then
++          cmp -s "$rs" "$rs.current" || die "$s 原始 FASTQ 与首次记录不一致；拒绝继续。"
++        else
++          mv -f "$rs.current" "$rs"
++        fi
++        rm -f "$rs.current"
++      elif [[ -s "$CP/$s.complete" || -s "$CP/$s.ready_to_delete" ]]; then
++        : # 已完成或已完成产物校验待清理的样本，允许 raw 已删除
++      elif [[ "$MODE" == pilot && ",$PILOT_SAMPLE," != *",$s,"* ]]; then
++        : # 本次 pilot 不处理该样本，允许尚未上传
++      else
++        die "缺少原始 FASTQ: $RAW_DIR/${s}_R1/R2.fq.gz"
++      fi
++    done
++  else
++    for s in "${SAMPLES[@]}"; do stat -Lc '%n %s %Y' "$RAW_DIR/${s}_R1.fq.gz" "$RAW_DIR/${s}_R2.fq.gz"; done
++  fi
+ } > "$OUT/meta/analysis_manifest.current.txt"
+ if [[ -s "$OUT/meta/analysis_manifest.txt" ]]; then
+   cmp -s "$OUT/meta/analysis_manifest.txt" "$OUT/meta/analysis_manifest.current.txt" || die '输入/工具/分析参数改变；使用新的 OUT，避免复用不匹配的 checkpoint。'
+@@ -1755,13 +1842,18 @@
+ }
+ 
+ if [[ "$MODE" == pilot ]]; then
+-  process_sample "$PILOT_SAMPLE"
++  for ps in "${PILOT_LIST[@]}"; do
++    process_sample "$ps"
++  done
+   log '试点完成。先检查 mapping、fastp、depth、mixed、order_audit 表及磁盘，再执行 call。'
+   exit 0
+ fi
+ 
+ if [[ "$MODE" == call ]]; then
+   for s in "${SAMPLES[@]}"; do process_sample "$s"; done
++  for s in "${SAMPLES[@]}"; do
++    [[ -s "$CP/$s.complete" ]] || die "$s 尚未完成单样本处理；不做合并。"
++  done
+   # 聚合表格，仅第一份保留表头。
+   for f in mapping.tsv fastp_counts_q30.tsv depth_summary.tsv depth_hist.tsv; do
+     files=(); for s in "${SAMPLES[@]}"; do files+=("$OUT/samples/$s/$f"); done
+--- 联合分析代码Gemini优化版/stream_helpers.py
++++ 联合分析代码6样本分批版/stream_helpers.py
+@@ -428,6 +428,27 @@
+     return 'snp', [ru] + [al.upper() for al in alts]
+ 
+ 
++def _nonempty_file(p):
++    return p.is_file() and p.stat().st_size > 0
++
++
++def _batch_raw_absent_ok(sample):
++    """分批上传模式（BATCH_ALLOW_MISSING_RAW=YES）：
++    - 该样本已完成（非空 OUT/checkpoints/<sample>.complete）或已通过产物校验待清理
++      （非空 OUT/checkpoints/<sample>.ready_to_delete）→ 允许缺少原始 FASTQ；
++    - pilot 模式下，该样本不在本次 pilot 列表（BATCH_PILOT_LIST，逗号分隔）→ 允许缺少；
++    - 其余情况（含 call 模式中尚未完成的样本）→ 不允许。"""
++    if os.environ.get('BATCH_ALLOW_MISSING_RAW', 'NO') != 'YES':
++        return False
++    cp = os.environ.get('BATCH_CHECKPOINT_DIR', '')
++    if cp and (_nonempty_file(Path(cp) / f'{sample}.complete') or _nonempty_file(Path(cp) / f'{sample}.ready_to_delete')):
++        return True
++    if os.environ.get('BATCH_MODE', '') == 'pilot':
++        pilot = [x for x in os.environ.get('BATCH_PILOT_LIST', '').split(',') if x]
++        return sample not in pilot
++    return False
++
++
+ if mode == 'preflight':
+     table, raw, host, archive, member, sortmem, threads, mindp, maxdp, qual, missing, *extra = a
+     vcf_sort_mem = extra[0] if extra else '4G'
+@@ -439,11 +460,23 @@
+         rows = list(reader)
+     ids = [r['sample'] for r in rows]
+     assert len(ids) == 12 and set(ids) == expected, '必须正好是指定的12个样本，不能重复、改名或增删'
++    batch_flag = os.environ.get('BATCH_ALLOW_MISSING_RAW', 'NO')
++    assert batch_flag in ('YES', 'NO'), f'BATCH_ALLOW_MISSING_RAW 只能为 YES 或 NO，当前值: {batch_flag!r}'
++    if os.environ.get('BATCH_MODE', '') == 'pilot':
++        raw_pilot = os.environ.get('BATCH_PILOT_LIST', '')
++        assert raw_pilot and not any(c.isspace() for c in raw_pilot), f'试点样本列表无效（不得为空或含空白字符）: {raw_pilot!r}'
++        pilot_parts = raw_pilot.split(',')
++        assert all(p for p in pilot_parts), f'试点样本列表含空项或多余逗号: {raw_pilot!r}'
++        assert len(pilot_parts) == len(set(pilot_parts)), f'试点样本列表含重复样本: {raw_pilot!r}'
++        unknown_p = [p for p in pilot_parts if p not in expected]
++        assert not unknown_p, f'试点样本不在样本表中: {unknown_p}'
+     for r in rows:
+         assert None not in r, '样本表存在多余列'
+         assert r['group'] and not any(c in r['group'] for c in '\t\r\n'), '分组为空或含控制字符'
+         for end in (1, 2):
+             p = Path(raw) / f"{r['sample']}_R{end}.fq.gz"
++            if not p.is_file() and _batch_raw_absent_ok(r['sample']):
++                continue  # 分批模式：已完成/待清理样本或本次不处理的 pilot 样本，允许缺少原始 FASTQ
+             assert p.is_file() and p.stat().st_size > 0, f'缺少输入: {p}'
+             with gzip.open(p, 'rt') as f:
+                 x = [f.readline().rstrip('\n\r') for _ in range(4)]

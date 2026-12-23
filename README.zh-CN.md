@@ -9,12 +9,29 @@
 | JHPT8 | 海区移入岩池 8 个月 |
 | JHP | 海区原生 |
 
-## 如何核验
+## 实际运行经过
 
-在 Linux 下，从仓库根目录运行 `sha256sum -c SHA256SUMS` 和 `python3 tests/test_pipeline.py`。这两项检查无需真实测序数据。完整流程需要原始双端 FASTQ 和两套参考序列，详见[输入与运行命令](README.md)和[版本与复现记录](provenance/README.md)。
+2026 年 12 月 16 日北京时间 18:17:31 至 20:15:36，甲骨文 VPS 使用根目录加固版 v2 完成 12 个样本的联合 call。日志显示 12 份单样本产物均通过校验后跳过。任务完成合并、排序、Stage A/B/C、索引及统计，退出码为 0。终点为 `merged.stageC_recounted.vcf.gz`，共 17,217,044 条记录。
 
-1. 入口为 [joint_snp.sh](joint_snp.sh) 的 call 模式。合并后按参考序列排序，根据原始等位证据保守判定参考型，校验参考碱基并重算单倍体统计。证据不足的基因型保持缺失。
-2. 两套分组过滤从 Stage C 开始，使用 [analysis](analysis/) 目录。A 要求每组至少 2 份有效分型，B 要求每组 3 份均有效。两套均保留 12 份样品。主分析用 MAC≥2 的位点进行局部连锁筛减和 PCA，用 MAC≥1 的位点计算两两 Hudson FST。
-3. [formal_filter_arm64](formal_filter_arm64/) 是较早的 A9 过滤分支，按正常深度的 9 份样品选点。主脚本内置的 filter 则使用统一阈值。三种入口的结果不能混用。
+1. 第一批 pilot 包含 JYPT12-5、JYPT12-4、JYPT12-3、JYP-4、JYP-2、JYP-1。前四份由 12 月 8 日启动的分批版 v1 任务完成（UTC），后两份由 v2 完成。两个版本的单样本处理函数相同，包含 mpileup 和 call。
+2. 第一批产物归档至 Drive 后，从 VPS 清出空间。第二批用 v2 运行 JHPT8-4、JHPT8-3、JHPT8-2、JHP-5、JHP-4、JHP-2 的 pilot。
+3. 从 Drive 恢复第一批完整产物与检查点，再调用 v2 合并。设置 `BATCH_ALLOW_MISSING_RAW=YES` 后，允许本次 pilot 范围外或有有效完成标记的样本缺少原始 FASTQ。脚本跳过已完成样本前还要验证产物清单。不能只用 12 个 VCF 或空标记代替完整产物。
 
-本仓库不含原始测序文件、VCF、基因型矩阵或服务器环境。论文引用时请给出准确的 Git 提交链接，并说明正文实际使用的分析分支。
+## 目录与用途
+
+- 根目录 [joint_snp.sh](joint_snp.sh)、[stream_helpers.py](stream_helpers.py)、[samples.tsv](samples.tsv) 和 [tests/](tests/) 保存 v2 代码、样本表和配套测试。[首批 v1 快照](provenance/pipeline_20261208T195010_20859.sh) 仅用于核对早期产物。
+- [launchers/](launchers/) 原样保存 VPS 的环境和启动脚本。将其与 `~/c15_rerun/meta/` 对应，仓库根目录与 `~/c15_rerun/pipeline/` 对应。环境脚本将 `~/micromamba/envs/c15/bin` 放在 PATH 首位。两个 pilot 脚本分别处理六份样本，`run_call_12.sh` 负责全队列调用。归档和恢复在启动脚本之外进行。
+- [formal_filter_arm64/](formal_filter_arm64/) 保留早期 A9 方案。12 月 12 日已决定汇总后重新设计过滤方案。主脚本中“正式过滤”的提示是旧文案，call 结束时只打印该提示，未执行 A9。内置 filter 另作探索用。
+- [analysis/](analysis/) 是后续本地 A/B 分组过滤、PCA 和 Fst 分析。A 每组至少 2 份有效，B 每组 3 份均有效。样本顺序、深度中位数及位点计数是本批数据的核对条件。
+- [docs/original/](docs/original/) 保留原始指南、加固说明、补丁和旧清单。旧指南中的环境示例和建议不等于本次实际运行记录，补丁无需再次应用。
+
+## 核验入口
+
+从仓库根目录在 Linux 下运行以下命令，无需真实数据。
+
+```bash
+sha256sum -c SHA256SUMS
+python3 tests/test_pipeline.py
+```
+
+详见[环境重建说明](provenance/environment.md)、[命令及所需输入](README.md)、[运行版本与参考和产物校验值](provenance/README.md)。本仓库不含原始测序文件、参考序列、VCF 或基因型矩阵。
