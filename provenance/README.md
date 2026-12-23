@@ -11,7 +11,7 @@ The Oracle Cloud VPS used **hardened batch v2** for the final 12-sample joint ca
 | `samples.tsv` | `f032906c45a90df520067676a4221f0065e5138e540444ef623530cb97f1bc11` |
 | `tests/test_pipeline.py` | `e831bd4d634158a9fca098017f0db329e02d17ac07c2314779e1c1797904302c` |
 
-The [historical package](../docs/original/) includes the two original guides, `BATCH_PATCH.diff` and `MANIFEST.sha256`. The guides contain planning notes, alternative environments and commands from earlier stages. The patch is already reflected in v2. The original manifest uses the old package layout. To check it from this repository root with GNU tools, map its three relocated document paths without rewriting the manifest.
+The [pipeline guide](../docs/original/00_优化说明与新机重跑指南.md) and [batch notes](../docs/original/01_分批处理与版本说明.md) describe the experiment and the v1 to v2 transition. The archived patch is already reflected in v2. The package manifest covers the current documentation, the unchanged patch and the seven pipeline files. To verify these ten files from the repository root, map the three entries stored under `docs/original/` to their current paths.
 
 ```bash
 sed -E 's@^(.{64}  )((00_|01_|BATCH_PATCH).*)@\1docs/original/\2@' docs/original/MANIFEST.sha256 | sha256sum -c -
@@ -38,7 +38,7 @@ do
 done
 ```
 
-Both hashes should be `73140dbe490d994ff51e455379e76ff00b1f3aa6333e2d7893821fee0a2dd124`. The archived v1 helper digest was `e1bb2e6c412f7541b6c6d77bc6c395dda286bdfed6487ac13cb2e48e2c388544`. See the [hardening notes](../docs/original/01_分批版二次加固修改说明与给Grok的同步说明.md) for preflight and batch validation changes. The v1 snapshot is evidence only. Use a new output directory for a v2 reconstruction.
+Both hashes should be `73140dbe490d994ff51e455379e76ff00b1f3aa6333e2d7893821fee0a2dd124`. The archived v1 helper digest was `e1bb2e6c412f7541b6c6d77bc6c395dda286bdfed6487ac13cb2e48e2c388544`. See the [batch notes](../docs/original/01_分批处理与版本说明.md) for preflight and batch validation changes. The v1 snapshot is evidence only. Use a new output directory for a v2 reconstruction.
 
 ### Checkpoint requirements
 

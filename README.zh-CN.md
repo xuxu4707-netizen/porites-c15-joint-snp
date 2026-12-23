@@ -23,7 +23,7 @@
 - [launchers/](launchers/) 原样保存 VPS 的环境和启动脚本。将其与 `~/c15_rerun/meta/` 对应，仓库根目录与 `~/c15_rerun/pipeline/` 对应。环境脚本将 `~/micromamba/envs/c15/bin` 放在 PATH 首位。两个 pilot 脚本分别处理六份样本，`run_call_12.sh` 负责全队列调用。归档和恢复在启动脚本之外进行。
 - [formal_filter_arm64/](formal_filter_arm64/) 保留早期 A9 方案。12 月 12 日已决定汇总后重新设计过滤方案。主脚本中“正式过滤”的提示是旧文案，call 结束时只打印该提示，未执行 A9。内置 filter 另作探索用。
 - [analysis/](analysis/) 是后续本地 A/B 分组过滤、PCA 和 Fst 分析。A 每组至少 2 份有效，B 每组 3 份均有效。样本顺序、深度中位数及位点计数是本批数据的核对条件。
-- [docs/original/](docs/original/) 保留原始指南、加固说明、补丁和旧清单。旧指南中的环境示例和建议不等于本次实际运行记录，补丁无需再次应用。
+- [联合分析复现指南](docs/original/00_优化说明与新机重跑指南.md)列出实验输入、参数、运行步骤及输出检查。[分批处理与版本说明](docs/original/01_分批处理与版本说明.md)记录两批样品使用的版本和检查点规则。目录内的补丁已包含在 v2 中，无需再次应用。
 
 ## 核验入口
 

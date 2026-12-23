@@ -33,7 +33,7 @@ The eight synthetic test groups cover shell syntax and embedded helper identity,
 2. Archive batch 1 to Google Drive and clear its local copies to make space. Run the v2 pilot for JHPT8-4, JHPT8-3, JHPT8-2, JHP-5, JHP-4 and JHP-2.
 3. Restore batch 1 products and checkpoints before the v2 call. The log records **18:17:31–20:15:36 Beijing time (UTC+8)** on 16 December. The final call reused existing products without needing all 24 FASTQs on disk.
 
-[Execution history and input hashes](provenance/README.md) · [Ubuntu and micromamba setup](provenance/environment.md) · [Original pipeline notes](docs/original/)
+[Execution history and input hashes](provenance/README.md) · [Ubuntu and micromamba setup](provenance/environment.md) · [Pipeline guide](docs/original/00_优化说明与新机重跑指南.md) · [Batch processing and version differences](docs/original/01_分批处理与版本说明.md)
 
 ### Original launchers
 
