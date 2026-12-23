@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "Please cite the exact version and commit used in your analysis."
+title: "Porites lutea and Cladocopium C15: haploid SNP calling and cohort analysis"
+type: software
+authors:
+  - name: "xuxu4707-netizen"
+    website: "https://github.com/xuxu4707-netizen"
+version: "2.0.0"
+repository-code: "https://github.com/xuxu4707-netizen/porites-c15-joint-snp"
